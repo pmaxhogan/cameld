@@ -96,6 +96,20 @@ jobs:
           docker exec cameld-smoke sh -c 'grep -qi "<div id=\"app\">" /app/web/dist/index.html'
           status=$(docker exec cameld-smoke curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)
           test "$status" = "401"
+          # PID 1 must reap orphans, or every orphaned child stays a zombie for
+          # the life of the container. Orphan a child, then count zombies.
+          pid1="$(docker exec cameld-smoke cat /proc/1/comm)"
+          if [ "$pid1" != "tini" ]; then
+            echo "PID 1 is ${pid1}, not tini"
+            exit 1
+          fi
+          docker exec cameld-smoke sh -c 'sleep 1 & exit 0'
+          sleep 3
+          zombies="$(docker exec cameld-smoke sh -c 'cat /proc/[0-9]*/stat 2>/dev/null' | awk '$3 == "Z"' | wc -l)"
+          if [ "$zombies" -ne 0 ]; then
+            echo "${zombies} zombie process(es) left after an orphaned child exited"
+            exit 1
+          fi
           docker logs cameld-smoke
 
       - name: Tear down the smoke container
